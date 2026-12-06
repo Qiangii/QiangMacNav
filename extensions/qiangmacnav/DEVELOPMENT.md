@@ -38,6 +38,8 @@ extensions/qiangmacnav/
 
 根项目 lint 同时检查插件 TS / TSX；build 构建网站，build:extension 构建插件。依赖均来自根 package.json，JS / CSS / React 均本地打包，遵循 MV3 CSP。表单直接复用 MacInput / MacTextarea 及 form-controls.css，不关闭自动填充。
 
+图标格式识别和 SVG／ICO 转 PNG 共用根目录 `src/logoImage.ts`，网站编辑器与插件收藏窗口使用同一转换逻辑。
+
 ## 登录与数据库升级
 
 `/api/extension` 中间件：extensionClient → updateMaintenance → requireExtensionUser（login 除外）。extensionClient 在上下文中标记来源，loginSource() 据此写日志和会话，客户端无法通过 JSON 指定来源或角色。

@@ -6,6 +6,7 @@ import { MacButton, MacFormDialog, MacInput, MacSelect, MacTextarea, useNotify }
 import { ImagePickerDialog } from './ImagePickerDialog';
 import { MacPresence } from './ui/MacPresence';
 import { MediaPreview } from './MediaPreview';
+import { prepareLogoFile } from '../logoImage';
 import { ImageIcon } from 'lucide-react';
 
 export type EditorTarget = { kind: 'site'; site?: Site; categoryId?: string | null } | { kind: 'category'; category?: Category };
@@ -15,6 +16,13 @@ function isRemoteImageURL(value: string) {
     const url = new URL(value.trim());
     return (url.protocol === 'http:' || url.protocol === 'https:') && !!url.hostname;
   } catch { return false; }
+}
+
+function remoteFileName(value: string) {
+  try {
+    const url = new URL(value.trim());
+    return decodeURIComponent(url.pathname.split('/').pop() || url.hostname);
+  } catch { return 'icon'; }
 }
 
 export function EditorDialog({ target, categories, onSave, onClose, onBusyChange }: {
@@ -59,8 +67,14 @@ export function EditorDialog({ target, categories, onSave, onClose, onBusyChange
     if (busy || importing || !isRemoteImageURL(logoUrl)) return;
     setImporting(true); onBusyChange(true);
     try {
-      const item = await api.importMedia(logoUrl.trim());
-      setLogoUrl(item.url);
+      const result = await api.importMedia(logoUrl.trim());
+      if (result instanceof Blob) {
+        const file = await prepareLogoFile(result, remoteFileName(logoUrl));
+        const item = await api.uploadImage(file);
+        setLogoUrl(item.url);
+      } else {
+        setLogoUrl(result.url);
+      }
       notify('图标已上传');
     } catch (reason) { notify(message(reason), 'error'); }
     finally { setImporting(false); onBusyChange(false); }

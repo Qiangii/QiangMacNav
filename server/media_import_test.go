@@ -50,6 +50,24 @@ func TestImportRemoteImage(t *testing.T) {
 		w.Header().Set("Content-Type", "text/html")
 		w.Write([]byte("<html>not an image</html>"))
 	})
+	svg := []byte(`<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#369"/></svg>`)
+	mux.HandleFunc("/icon.svg", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/svg+xml")
+		w.Write(svg)
+	})
+	mux.HandleFunc("/plain.svg", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Write(svg)
+	})
+	ico := append([]byte{0, 0, 1, 0, 1, 0, 3, 2, 0, 0, 1, 0, 32, 0, byte(pngData.Len()), byte(pngData.Len() >> 8), 0, 0, 22, 0, 0, 0}, pngData.Bytes()...)
+	mux.HandleFunc("/favicon.ico", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/x-icon")
+		w.Write(ico)
+	})
+	mux.HandleFunc("/svg-page", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.Write([]byte("<html><body><svg></svg></body></html>"))
+	})
 	mux.HandleFunc("/large", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/png")
 		w.Write(bytes.Repeat([]byte{0}, maxMediaBytes+1))
@@ -69,8 +87,10 @@ func TestImportRemoteImage(t *testing.T) {
 			t.Fatalf("invalid address %q: %d %s", address, w.Code, w.Body)
 		}
 	}
-	if w := importURL(owner, server.URL+"/page"); w.Code != 400 || !strings.Contains(w.Body.String(), "图片") {
-		t.Fatalf("non-image import: %d %s", w.Code, w.Body)
+	for _, address := range []string{server.URL + "/page", server.URL + "/svg-page"} {
+		if w := importURL(owner, address); w.Code != 400 || !strings.Contains(w.Body.String(), "图片") {
+			t.Fatalf("non-image import %s: %d %s", address, w.Code, w.Body)
+		}
 	}
 	if w := importURL(owner, server.URL+"/large"); w.Code != 413 {
 		t.Fatalf("oversized import: %d %s", w.Code, w.Body)
@@ -102,6 +122,18 @@ func TestImportRemoteImage(t *testing.T) {
 		if w.Code != 201 || json.Unmarshal(w.Body.Bytes(), &site) != nil || site.ID == "" {
 			t.Fatalf("use imported media as logo: %d %s", w.Code, w.Body)
 		}
+	}
+	for _, address := range []string{server.URL + "/icon.svg", server.URL + "/plain.svg"} {
+		w := importURL(owner, address)
+		if w.Code != 200 || w.Header().Get("Content-Type") != "image/svg+xml" || !bytes.Contains(w.Body.Bytes(), []byte("<svg")) {
+			t.Fatalf("inline svg %s: %d %s", address, w.Code, w.Header())
+		}
+		if w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Content-Security-Policy") != "default-src 'none'; sandbox" {
+			t.Fatalf("inline svg security headers: %v", w.Header())
+		}
+	}
+	if w := importURL(owner, server.URL+"/favicon.ico"); w.Code != 200 || w.Header().Get("Content-Type") != "image/x-icon" || !bytes.Equal(w.Body.Bytes(), ico) {
+		t.Fatalf("inline ico: %d %s", w.Code, w.Header())
 	}
 	list := request(t, h, "GET", "/api/media?kind=image", nil, owner)
 	if list.Code != 200 || strings.Count(list.Body.String(), "/api/media/") != 2 {

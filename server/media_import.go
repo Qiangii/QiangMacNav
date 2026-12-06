@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -112,6 +113,10 @@ func (a *app) importMedia(w http.ResponseWriter, r *http.Request) {
 		fail(w, 413, "图片不能超过 8 MB")
 		return
 	}
+	if kind := inlineIconKind(raw, res.Header.Get("Content-Type")); kind != "" {
+		sendInlineIcon(w, raw, kind)
+		return
+	}
 	content, mime, width, height, status, message := normalizeImage(raw)
 	if message != "" {
 		fail(w, status, message)
@@ -127,4 +132,58 @@ func (a *app) importMedia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	send(w, 201, item)
+}
+
+func isRasterImage(raw []byte) bool {
+	if len(raw) >= 8 && bytes.Equal(raw[:8], []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}) {
+		return true
+	}
+	if len(raw) >= 3 && raw[0] == 0xff && raw[1] == 0xd8 && raw[2] == 0xff {
+		return true
+	}
+	if len(raw) >= 6 && (string(raw[:6]) == "GIF87a" || string(raw[:6]) == "GIF89a") {
+		return true
+	}
+	return len(raw) >= 12 && string(raw[:4]) == "RIFF" && string(raw[8:12]) == "WEBP"
+}
+
+func looksLikeSVG(raw []byte) bool {
+	if len(raw) > 4096 {
+		raw = raw[:4096]
+	}
+	lower := bytes.ToLower(bytes.TrimSpace(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf})))
+	if bytes.HasPrefix(lower, []byte("<!doctype html")) || bytes.HasPrefix(lower, []byte("<html")) {
+		return false
+	}
+	return bytes.Contains(lower, []byte("<svg"))
+}
+
+func inlineIconKind(raw []byte, contentType string) string {
+	if isRasterImage(raw) {
+		return ""
+	}
+	mime := strings.ToLower(strings.TrimSpace(contentType))
+	if strings.HasPrefix(mime, "text/html") || strings.HasPrefix(mime, "application/xhtml+xml") {
+		return ""
+	}
+	if strings.HasPrefix(mime, "image/svg+xml") || looksLikeSVG(raw) {
+		return "svg"
+	}
+	if len(raw) >= 4 && raw[0] == 0 && raw[1] == 0 && raw[2] == 1 && raw[3] == 0 {
+		return "ico"
+	}
+	return ""
+}
+
+func sendInlineIcon(w http.ResponseWriter, raw []byte, kind string) {
+	mime, name := "image/svg+xml", "icon.svg"
+	if kind == "ico" {
+		mime, name = "image/x-icon", "icon.ico"
+	}
+	w.Header().Set("Content-Type", mime)
+	w.Header().Set("Content-Disposition", "inline; filename=\""+name+"\"")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(raw)
 }

@@ -1,4 +1,5 @@
 import { identity, permissionOrigin, safeURL, type Session } from './model';
+import { prepareLogoFile } from '../../../src/logoImage';
 
 export const isMediaPath = (value: string) => /^\/api\/media\/[a-f0-9]{64}$/.test(value);
 
@@ -47,36 +48,9 @@ async function downloadLogo(url: string): Promise<Blob> {
   return new Blob(chunks, { type: response.headers.get('Content-Type')?.split(';')[0].trim() });
 }
 
-// The library accepts PNG, JPEG, GIF and WebP directly. Favicon links also
-// commonly serve ICO or SVG, which Chromium can render to a PNG for storage.
 async function logoForLibrary(blob: Blob, url: URL): Promise<File> {
   const name = url.pathname.split('/').pop() || url.hostname;
-  const header = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
-  const signature = String.fromCharCode(...header);
-  if (signature.startsWith('\x89PNG\r\n\x1a\n') || signature.startsWith('\xff\xd8\xff') ||
-      /^GIF8[79]a/.test(signature) || (signature.startsWith('RIFF') && signature.slice(8) === 'WEBP')) {
-    return new File([blob], name, { type: blob.type });
-  }
-
-  const svg = blob.type === 'image/svg+xml' || /\.svg$/i.test(name) || /<svg[\s>]/i.test(await blob.slice(0, 2048).text());
-  const ico = signature.startsWith('\x00\x00\x01\x00');
-  if (!svg && !ico) throw new Error('该链接未返回支持的图标图片。');
-  const localURL = URL.createObjectURL(blob.slice(0, blob.size, svg ? 'image/svg+xml' : 'image/x-icon'));
-  try {
-    const image = new Image();
-    image.src = localURL;
-    await image.decode().catch(() => { throw new Error('无法解码链接中的图标图片。'); });
-    const width = image.naturalWidth, height = image.naturalHeight;
-    if (!width || !height) throw new Error('图标图片尺寸无效。');
-    const scale = Math.min(1, 1024 / Math.max(width, height));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(width * scale));
-    canvas.height = Math.max(1, Math.round(height * scale));
-    canvas.getContext('2d')!.drawImage(image, 0, 0, canvas.width, canvas.height);
-    const png = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'));
-    if (!png) throw new Error('无法将该图标转换为 PNG。');
-    return new File([png], `${name.replace(/\.(svg|ico)$/i, '')}.png`, { type: 'image/png' });
-  } finally { URL.revokeObjectURL(localURL); }
+  return prepareLogoFile(blob, name);
 }
 
 export async function uploadLogoFromURL(account: string, value: string): Promise<string> {

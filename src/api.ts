@@ -44,7 +44,23 @@ export const api = {
     const body = new FormData(); body.append('file', file); body.append('kind', kind);
     return request<MediaImage>('/media', 'POST', body);
   },
-  importMedia: (url: string) => request<MediaImage>('/media/import', 'POST', { url }),
+  importMedia: async (url: string): Promise<MediaImage | Blob> => {
+    const response = await fetch('/api/media/import', {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }),
+    });
+    if (response.status === 401) window.dispatchEvent(new Event('harbor-session-expired'));
+    if (!response.ok) {
+      const data: unknown = await response.json().catch(() => null);
+      const record = data && typeof data === 'object' && !Array.isArray(data) ? data as Record<string, unknown> : null;
+      throw new ApiError(typeof record?.error === 'string' ? record.error : `请求失败 (${response.status})`, response.status);
+    }
+    if (response.headers.get('Content-Type')?.includes('application/json')) {
+      const data: unknown = await response.json().catch(() => null);
+      if (!data || typeof data !== 'object' || Array.isArray(data)) throw new ApiError('服务器返回了无效数据，请重试', 502);
+      return data as MediaImage;
+    }
+    return response.blob();
+  },
   changePassword: (currentPassword: string, newPassword: string) => request('/account/password', 'PUT', { currentPassword, newPassword }),
   revokeOtherSessions: () => request<{ revoked: number }>('/account/sessions', 'DELETE'),
   loginLogs: (admin: boolean, page: number, signal?: AbortSignal) => request<{ items: LoginLog[]; total: number }>(`/${admin ? 'admin' : 'account'}/login-logs?page=${page}`, 'GET', undefined, signal),
